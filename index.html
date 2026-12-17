@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -10,14 +10,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<style>
-html{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-*,*::before,*::after{box-sizing:inherit}
-body{margin:0}
-img{max-width:100%}
-[hidden]{display:none!important}
-</style>
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 <title>座席ルーレット</title>
+<meta name="claude:search" content="教室の座席配置を登録し、座席がランダムに光るルーレットで指名する生徒や班を選ぶタブレット向けツール。出席番号・班分け・欠席・当てられ済みの設定や、選んだ席や班だけで回す絞り込みができる。黒板色の教室に机が並ぶ見た目で、生徒提示用と教師確認用で向きを切り替えられる。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap">
@@ -151,7 +146,7 @@ button { cursor: pointer; }
 .cell .num { font-family: var(--f-display); font-size: calc(var(--ch) * 0.42); line-height: 1; padding-bottom: calc(var(--ch) * 0.06); }
 .cell.absent, .cell.on.absent { background: var(--absent); color: var(--chalk-ink); opacity: 0.75; }
 .cell.absent::after { content: "欠"; position: absolute; top: 3px; right: 5px; font-size: calc(var(--ch) * 0.2); font-weight: 700; }
-.cell.done { opacity: 0.5; }
+.cell.done.excl { opacity: 0.5; }
 .cell.done::after { content: "済"; position: absolute; top: 3px; right: 5px; font-size: calc(var(--ch) * 0.2); font-weight: 700; color: var(--desk-ink); }
 .cell.absent .num { opacity: 0.8; }
 .cell.on.lit { background: var(--hit); opacity: 1; box-shadow: 0 0 0 3px var(--hit), 0 0 calc(var(--cw) * 0.45) var(--hit-glow); z-index: 2; }
@@ -172,6 +167,14 @@ button { cursor: pointer; }
   background: rgba(255,255,255,0.75); color: var(--desk-ink); font-family: var(--f-display); font-size: calc(var(--ch) * 0.32); padding: 0;
 }
 .pickmode .cell.on { cursor: pointer; outline: 2px dashed var(--chalk-dim); outline-offset: 2px; }
+/* 対象の絞り込み：選んだ席は白枠、それ以外は暗く */
+.filtering .cell.on:not(.sel):not(.chosen) { opacity: 0.28; }
+.cell.on.sel { outline: 3px solid var(--chalk-ink); outline-offset: 2px; }
+.cell.on.sel.lit, .cell.on.sel.chosen { outline-color: var(--hit); }
+.seg.tapseg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.tapseg button { font-size: 14px; padding: 7px 6px; }
+.filterstat { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; font-weight: 700; }
+.filterstat .btn { min-height: 34px; margin-left: auto; }
 
 /* ---------- panel ---------- */
 .panel { display: flex; flex-direction: column; gap: 14px; }
@@ -270,17 +273,28 @@ select.text { width: auto; }
       <div class="card result" id="result" aria-live="polite"></div>
       <button class="go" id="goBtn">スタート</button>
       <div class="card">
+        <div class="label">座席をタップしたとき</div>
+        <div class="seg wide tapseg" role="group" aria-label="座席をタップしたときの動作">
+          <button data-tap="none" aria-pressed="true">何もしない</button>
+          <button data-tap="only" aria-pressed="false">対象を選ぶ</button>
+          <button data-tap="done" aria-pressed="false">済を付ける</button>
+          <button data-tap="absent" aria-pressed="false">欠席</button>
+        </div>
+        <p class="note" id="tapHint"></p>
+        <div class="filterstat" id="filterStat" hidden>
+          <span id="filterText"></span>
+          <button class="btn" id="clearOnly">絞り込みを解除</button>
+        </div>
+      </div>
+      <div class="card">
         <details id="optDetails">
-          <summary>設定と欠席</summary>
+          <summary>設定とリセット</summary>
           <div class="opts">
             <label class="check"><input type="checkbox" id="optExclude" checked> 当たった席・班は次から除く</label>
             <label class="check"><input type="checkbox" id="optNums" checked> 座席に出席番号を表示</label>
             <label class="check"><input type="checkbox" id="optGroups" checked> 座席に班の色を表示</label>
             <label class="check"><input type="checkbox" id="optSound"> 効果音を鳴らす</label>
             <div class="row" style="margin-top:6px">
-              <button class="btn" id="absentBtn" aria-pressed="false">欠席の席をタップで選ぶ</button>
-            </div>
-            <div class="row">
               <button class="btn" id="resetPicked">当たりをリセット</button>
               <button class="btn" id="resetAbsent">欠席をリセット</button>
             </div>
@@ -407,11 +421,11 @@ select.text { width: auto; }
   var session = {};
   function ses() {
     var id = cls().id;
-    if (!session[id]) session[id] = { absent: new Set(), picked: new Set(), history: [], last: null, pickedG: new Set(), historyG: [], lastG: null };
+    if (!session[id]) session[id] = { absent: new Set(), picked: new Set(), history: [], last: null, pickedG: new Set(), historyG: [], lastG: null, only: new Set(), onlyG: new Set() };
     return session[id];
   }
 
-  var mode = "roulette", editSub = "layout", absentMode = false, currentG = 0;
+  var mode = "roulette", editSub = "layout", tapMode = "none", currentG = 0;
   var spinning = false, settling = false, timer = null, litItem = null, litKeys = [];
 
   var $ = function (id) { return document.getElementById(id); };
@@ -449,7 +463,8 @@ select.text { width: auto; }
     room.classList.toggle("edit", mode === "edit");
     room.classList.toggle("numbers", mode === "edit" && editSub === "numbers");
     room.classList.toggle("groups", editGroups);
-    room.classList.toggle("pickmode", mode === "roulette" && absentMode);
+    room.classList.toggle("pickmode", mode === "roulette" && tapMode !== "none");
+    room.classList.toggle("filtering", mode === "roulette" && filterOn());
     for (var dr = 0; dr < c.rows; dr++) {
       for (var dc = 0; dc < c.cols; dc++) {
         var r = state.view === "student" ? dr : c.rows - 1 - dr;
@@ -469,10 +484,12 @@ select.text { width: auto; }
           else {
             if (s.absent.has(key)) el.classList.add("absent");
             if (isG()) {
-              if (!s.absent.has(key) && state.opts.exclude && g != null && s.pickedG.has(g)) el.classList.add("done");
+              if (!s.absent.has(key) && g != null && s.pickedG.has(g)) { el.classList.add("done"); if (state.opts.exclude) el.classList.add("excl"); }
+              if (g != null && s.onlyG.has(g)) el.classList.add("sel");
               if (g != null && s.lastG === g && !spinning && !settling) el.classList.add("chosen");
             } else {
-              if (!s.absent.has(key) && state.opts.exclude && s.picked.has(key)) el.classList.add("done");
+              if (!s.absent.has(key) && s.picked.has(key)) { el.classList.add("done"); if (state.opts.exclude) el.classList.add("excl"); }
+              if (s.only.has(key)) el.classList.add("sel");
               if (s.last === key && !spinning && !settling) el.classList.add("chosen");
             }
             if (state.opts.nums && seat.num) html += '<span class="num">' + esc(seat.num) + "</span>";
@@ -535,14 +552,14 @@ select.text { width: auto; }
       if (s.lastG == null) {
         var ng = candidatesG().length;
         box.innerHTML = '<div class="label">班を指名</div><div class="where idle">' +
-          (groupList().length ? "スタートを押すと班ごとに光ります。<br>対象：" + ng + "班" : "班が登録されていません。<br>「座席を編集」→「班分け」で登録できます。") + "</div>";
+          (groupList().length ? "スタートを押すと班ごとに光ります。<br>対象：" + ng + "班" + (filterOn() ? "（選んだ班のみ）" : "") : "班が登録されていません。<br>「座席を編集」→「班分け」で登録できます。") + "</div>";
         return;
       }
       box.innerHTML = '<div class="label">班を指名</div><div class="big"><span class="gdot" style="--gcol:' + GCOL[s.lastG] + '"></span>' + (s.lastG + 1) + '<small>班</small></div><div class="where">' + members(s.lastG) + "</div>";
       return;
     }
     if (!s.last) {
-      box.innerHTML = '<div class="label">個人を指名</div><div class="where idle">スタートを押すと座席が光り始めます。<br>対象：' + candidates().length + "席</div>";
+      box.innerHTML = '<div class="label">個人を指名</div><div class="where idle">スタートを押すと座席が光り始めます。<br>対象：' + candidates().length + "席" + (filterOn() ? "（選んだ席のみ）" : "") + "</div>";
       return;
     }
     var seat = seatAt(c, s.last), g = groupOf(c, s.last);
@@ -591,8 +608,7 @@ select.text { width: auto; }
     $("layoutTools").hidden = editSub !== "layout";
     $("numberTools").hidden = editSub !== "numbers";
     $("groupTools").hidden = editSub !== "groups";
-    $("absentBtn").setAttribute("aria-pressed", absentMode);
-    $("absentBtn").textContent = absentMode ? "欠席の選択を終える" : "欠席の席をタップで選ぶ";
+    renderTapCard();
     var c = cls();
     $("className").value = c.name;
     $("rOut").textContent = c.rows; $("cOut").textContent = c.cols;
@@ -600,6 +616,21 @@ select.text { width: auto; }
     $("optExclude").checked = state.opts.exclude; $("optNums").checked = state.opts.nums;
     $("optGroups").checked = state.opts.groups; $("optSound").checked = state.opts.sound;
     renderGPal();
+  }
+  function renderTapCard() {
+    var s = ses(), unit = isG() ? "班" : "席";
+    document.querySelectorAll(".tapseg button").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.tap === tapMode); });
+    var hint = {
+      none: "下のボタンを選ぶと、座席のタップで対象・済・欠席を設定できます。",
+      only: isG() ? "ルーレットに入れる班の席をタップします。班ごとに選ばれ、選んだ班だけで回ります。" : "ルーレットに入れる席をタップします。選んだ席だけで回ります。",
+      done: (isG() ? "班の席をタップすると、その班に「済」を付けたり外したりします。" : "タップで「済」を付けたり外したりします。") +
+        (state.opts.exclude ? "済の" + unit + "はルーレットから除かれます。" : "いまは済でも対象に入る設定です。"),
+      absent: "欠席の席をタップします。もう一度タップで解除。"
+    }[tapMode];
+    $("tapHint").textContent = hint;
+    var n = isG() ? s.onlyG.size : s.only.size;
+    $("filterStat").hidden = !n;
+    $("filterText").textContent = "選んだ" + n + unit + "だけで回します";
   }
   function renderAll() { renderClassSel(); renderPanels(); renderGrid(); renderResult(); renderHistory(); }
 
@@ -610,6 +641,7 @@ select.text { width: auto; }
       var k = r + "-" + col;
       if (!c.seats[r][col].on || s.absent.has(k)) continue;
       if (state.opts.exclude && s.picked.has(k)) continue;
+      if (s.only.size && !s.only.has(k)) continue;
       out.push(k);
     }
     return out;
@@ -623,9 +655,11 @@ select.text { width: auto; }
     var s = ses();
     return groupList().filter(function (g) {
       if (state.opts.exclude && s.pickedG.has(g)) return false;
+      if (s.onlyG.size && !s.onlyG.has(g)) return false;
       return groupSeats(g).some(function (k) { return !s.absent.has(k); });
     });
   }
+  function filterOn() { var s = ses(); return isG() ? s.onlyG.size > 0 : s.only.size > 0; }
   function pool() { return isG() ? candidatesG() : candidates(); }
   function keysOf(item) { return isG() ? groupSeats(item) : [item]; }
 
@@ -657,11 +691,12 @@ select.text { width: auto; }
   function start() {
     var list = pool(), s = ses();
     if (!list.length) {
-      if (isG()) renderResult(!groupList().length ? "班が登録されていません。「座席を編集」→「班分け」で登録してください。" : "対象の班がありません。「当たりをリセット」を押してください。");
+      if (filterOn()) renderResult("選んだ" + (isG() ? "班" : "席") + "の中に、ルーレットの対象が残っていません。「済」を外すか、絞り込みを解除してください。");
+      else if (isG()) renderResult(!groupList().length ? "班が登録されていません。「座席を編集」→「班分け」で登録してください。" : "対象の班がありません。「当たりをリセット」を押してください。");
       else renderResult(s.picked.size ? "対象の席がありません。「当たりをリセット」を押してください。" : "対象の席がありません。座席を登録してください。");
       return;
     }
-    if (absentMode) { absentMode = false; renderPanels(); }
+    if (tapMode !== "none") { tapMode = "none"; renderPanels(); }
     keepAwake();
     spinning = true; litItem = null; litKeys = [];
     if (isG()) s.lastG = null; else s.last = null;
@@ -708,9 +743,14 @@ select.text { width: auto; }
     } else if (mode === "edit" && editSub === "groups" && seat.on) {
       if (c.groups.map[key] === currentG) delete c.groups.map[key]; else c.groups.map[key] = currentG;
       delete session[c.id]; save(); renderGrid(); renderGPal();
-    } else if (mode === "roulette" && absentMode && seat.on && !spinning && !settling) {
-      var s = ses(); s.absent.has(key) ? s.absent.delete(key) : s.absent.add(key);
-      renderGrid(); renderResult();
+    } else if (mode === "roulette" && tapMode !== "none" && seat.on && !spinning && !settling) {
+      var s = ses(), g = groupOf(c, key);
+      var toggle = function (set, v) { set.has(v) ? set.delete(v) : set.add(v); };
+      if (tapMode === "absent") toggle(s.absent, key);
+      else if (isG() && g == null) { renderResult("この席はどの班にも入っていません。"); return; }
+      else if (tapMode === "only") toggle(isG() ? s.onlyG : s.only, isG() ? g : key);
+      else if (tapMode === "done") toggle(isG() ? s.pickedG : s.picked, isG() ? g : key);
+      renderGrid(); renderResult(); renderTapCard();
     }
   });
   grid.addEventListener("input", function (e) {
@@ -724,7 +764,7 @@ select.text { width: auto; }
   function setView(v) { if (busy()) return; state.view = v; save(); renderPanels(); renderGrid(); renderResult(); }
   $("vStudent").addEventListener("click", function () { setView("student"); });
   $("vTeacher").addEventListener("click", function () { setView("teacher"); });
-  function setMode(m) { if (busy()) return; mode = m; absentMode = false; renderPanels(); renderGrid(); renderResult(); renderHistory(); }
+  function setMode(m) { if (busy()) return; mode = m; tapMode = "none"; renderPanels(); renderGrid(); renderResult(); renderHistory(); }
   $("mRoulette").addEventListener("click", function () { setMode("roulette"); });
   $("mEdit").addEventListener("click", function () { setMode("edit"); });
   function setTarget(t) { if (busy()) return; state.target = t; save(); renderPanels(); renderGrid(); renderResult(); renderHistory(); }
@@ -738,15 +778,22 @@ select.text { width: auto; }
   });
 
   // ---------- roulette options ----------
-  $("optExclude").addEventListener("change", function (e) { state.opts.exclude = e.target.checked; save(); renderGrid(); renderResult(); });
+  $("optExclude").addEventListener("change", function (e) { state.opts.exclude = e.target.checked; save(); renderGrid(); renderResult(); renderTapCard(); });
   $("optNums").addEventListener("change", function (e) { state.opts.nums = e.target.checked; save(); renderGrid(); });
   $("optGroups").addEventListener("change", function (e) { state.opts.groups = e.target.checked; save(); renderGrid(); });
   $("optSound").addEventListener("change", function (e) { state.opts.sound = e.target.checked; save(); if (e.target.checked) tick(880, 0.08); });
-  $("absentBtn").addEventListener("click", function () { if (busy()) return; absentMode = !absentMode; renderPanels(); renderGrid(); });
+  document.querySelectorAll(".tapseg button").forEach(function (b) {
+    b.addEventListener("click", function () { if (busy()) return; tapMode = b.dataset.tap; renderTapCard(); renderGrid(); });
+  });
+  $("clearOnly").addEventListener("click", function () {
+    if (busy()) return;
+    var s = ses(); (isG() ? s.onlyG : s.only).clear();
+    renderGrid(); renderResult(); renderTapCard();
+  });
   $("resetPicked").addEventListener("click", function () {
     if (busy()) return;
     var s = ses(); s.picked.clear(); s.history = []; s.last = null; s.pickedG.clear(); s.historyG = []; s.lastG = null;
-    renderGrid(); renderResult(); renderHistory();
+    renderGrid(); renderResult(); renderHistory(); renderTapCard();
   });
   $("resetAbsent").addEventListener("click", function () { if (busy()) return; ses().absent.clear(); renderGrid(); renderResult(); });
 
